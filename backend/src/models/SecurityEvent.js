@@ -9,6 +9,7 @@ const securityEventSchema = new mongoose.Schema(
     riskScore: { type: Number, default: 0 },
     decision: { type: String, enum: ['ALLOW', 'FLAG', 'BLOCK'], required: true },
     snippet: { type: String, maxlength: 500 },
+    userAgent: { type: String, maxlength: 200 }, // browser and device, shown in the IP investigation
   },
   { timestamps: true }
 );

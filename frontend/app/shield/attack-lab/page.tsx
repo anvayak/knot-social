@@ -46,7 +46,7 @@ function Lab() {
 
   function outcome(a: Attack) {
     const r = results[a.id]
-    return r.blocked ? 'BLOCK' : 'ALLOW'
+    return r.decision
   }
 
   function copyMarkdown() {
@@ -98,7 +98,7 @@ function Lab() {
             <article key={a.id} className="rounded-xl border border-[#1e2a38] bg-[#111821] p-4 sm:p-5">
               <div className="flex items-center justify-between gap-3">
                 <span className="rounded-md border border-[#34414d] bg-[#19232d] px-2 py-1 text-[10px] text-[#b8c5cf]">{a.category}</span>
-                <span className={`rounded-md px-2 py-1 text-[10px] font-semibold ${a.expected === 'ALLOW' ? 'bg-emerald-500/10 text-emerald-300' : 'bg-rose-500/10 text-rose-300'}`}>Expected: {a.expected}</span>
+                <span className={`rounded-md px-2 py-1 text-[10px] font-semibold ${a.expected === 'ALLOW' ? 'bg-emerald-500/10 text-emerald-300' : a.expected === 'FLAG' ? 'bg-amber-500/10 text-amber-300' : 'bg-rose-500/10 text-rose-300'}`}>Expected: {a.expected}</span>
               </div>
               <h2 className="mt-4 text-sm font-semibold">{a.name}</h2>
               <p className="mt-1 min-h-10 text-xs leading-relaxed text-[#82909f]">{a.description}</p>
@@ -134,7 +134,7 @@ function Lab() {
                       {r.total > 1 && <p className="mb-1 text-[#c3ced8]">Responses: {Object.entries(r.counts).map(([s, n]) => `HTTP ${s} ×${n}`).join(', ')}</p>}
                       {r.code && <p>Code: <span className="text-[#d0d8df]">{r.code}</span>{r.riskScore !== undefined && <> · Risk {r.riskScore}/100</>}</p>}
                       {r.reasons.map((x) => <p key={x} className="mt-1 break-words text-[#748292]">{x}</p>)}
-                      {!r.blocked && <p>Request was allowed through.</p>}
+                      {!r.blocked && <p>{r.decision === 'FLAG' ? 'Flagged and logged: the request was allowed through.' : 'Request was allowed through.'}</p>}
                     </>
                   )}
                 </div>

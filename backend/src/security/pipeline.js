@@ -8,7 +8,7 @@ import { scanPayload } from './payloadScanner.js';
 import { isAdminConsoleRequest } from './adminBypass.js';
 
 const isProd = process.env.NODE_ENV === 'production';
-const ADMIN_POLL_FIELDS = new Set(['securityStats', 'securityEvents', 'blockedIps']);
+const ADMIN_POLL_FIELDS = new Set(['securityStats', 'securityEvents', 'blockedIps', 'ipActivity']);
 const lastBlockedLog = new Map(); // ip -> ms, so a flood doesn't spam the log
 
 function extractQuery(req) {
@@ -17,6 +17,13 @@ function extractQuery(req) {
   }
   if (req.method === 'GET') return typeof req.query?.query === 'string' ? req.query.query : null;
   return null;
+}
+
+// Optional allow-list for the admin's own machine (TRUSTED_IPS=192.168.1.23,::1). Requests from these
+// addresses skip the block-list and rate limits, so the admin can always sign in during a demo.
+// Leave it empty if the attacker and the admin share one machine, or no block will ever show.
+function isTrustedIp(ip) {
+  return (process.env.TRUSTED_IPS || '').split(',').some((t) => t.trim() && normalizeIp(t.trim()) === ip);
 }
 
 function reject(res, status, code, message, extra = {}) {
@@ -28,6 +35,8 @@ export function securityPipeline(req, res, next) {
   const ip = normalizeIp(req.ip);
   const query = extractQuery(req);
 
+  if (isTrustedIp(ip)) return next();
+
   // 0. Verified admin using the console: never lock the admin out of their own dashboard
   if (isAdminConsoleRequest(req, query)) return next();
 
@@ -37,9 +46,10 @@ export function securityPipeline(req, res, next) {
     const now = Date.now();
     if (now - (lastBlockedLog.get(ip) || 0) > 10_000) {
       lastBlockedLog.set(ip, now);
-      logEvent({ ip, query: '', score: 100, decision: 'BLOCK', attackType: 'blocked_ip' });
+      logEvent({ ip, query: '', score: 100, decision: 'BLOCK', attackType: 'blocked_ip', ua: req.headers['user-agent'] });
     }
     return reject(res, 403, 'IP_BLOCKED', 'Your IP is temporarily blocked', {
+      ip,
       retryAfterSeconds: Math.ceil((blocked.until - now) / 1000),
     });
   }
@@ -79,7 +89,7 @@ export function securityPipeline(req, res, next) {
   const verdict = evaluate(analysis, extra);
   // The admin dashboard polls every few seconds; don't fill the log with those
   const adminPoll = analysis?.rootFields?.length > 0 && analysis.rootFields.every((f) => ADMIN_POLL_FIELDS.has(f));
-  if (!(adminPoll && verdict.decision === 'ALLOW')) logEvent({ ip, query, ...verdict });
+  if (!(adminPoll && verdict.decision === 'ALLOW')) logEvent({ ip, query, ua: req.headers['user-agent'], ...verdict });
 
   if (verdict.decision === 'BLOCK') {
     const ipBlocked = addStrike(ip, verdict.attackType);
@@ -89,8 +99,10 @@ export function securityPipeline(req, res, next) {
       isRate ? 'Too many requests' : 'Request blocked by security policy', {
         riskScore: verdict.score,
         ipBlocked,
+        ip,
+        retryAfterSeconds: isRate ? 60 : undefined,
         // Detailed reasons only in development: they would help an attacker in production
-        ...(isProd ? {} : { reasons: verdict.findings.map((f) => `${f.type}: ${f.detail}`) }),
+        ...(isProd ? {} : { attackType: verdict.attackType, reasons: verdict.findings.map((f) => `${f.type}: ${f.detail}`) }),
       });
   }
 

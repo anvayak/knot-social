@@ -10,6 +10,12 @@ export function hit(key, { limit, windowMs }, weight = 1) {
   return { exceeded: arr.length > limit, count: arr.length, limit };
 }
 
+// Forget the counters of one IP (used when an admin unblocks it, so it really starts fresh)
+export function resetIp(ip) {
+  windows.delete(`g:${ip}`);
+  windows.delete(`a:${ip}`);
+}
+
 export function resetLimits() {
   windows.clear();
 }

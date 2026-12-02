@@ -6,7 +6,7 @@ import { parse, Kind } from 'graphql';
 // a valid ADMIN token whose top-level fields are ONLY admin-console operations skips
 // the IP block and rate limit. The resolvers still re-check the admin role in the
 // database, so a stale or forged claim gains nothing.
-const ADMIN_CONSOLE_FIELDS = new Set(['securityStats', 'securityEvents', 'blockedIps', 'unblockIp']);
+const ADMIN_CONSOLE_FIELDS = new Set(['securityStats', 'securityEvents', 'blockedIps', 'ipActivity', 'unblockIp']);
 
 export function isAdminConsoleRequest(req, query) {
   try {

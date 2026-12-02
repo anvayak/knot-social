@@ -1,5 +1,6 @@
 import BlockedIp from '../models/BlockedIp.js';
 import { config } from './config.js';
+import { resetIp } from './rateLimiter.js';
 
 const blocks = new Map();  // ip -> { until (ms), reason }
 const strikes = new Map(); // ip -> [timestamps]
@@ -48,9 +49,16 @@ export function addStrike(ip, reason) {
   return false;
 }
 
+// Strikes an IP currently has (blocked requests inside the strike window)
+export function getStrikes(ip) {
+  const now = Date.now();
+  return (strikes.get(ip) || []).filter((t) => now - t < config.strikes.windowMs).length;
+}
+
 export async function unblockIp(ip) {
   blocks.delete(ip);
   strikes.delete(ip);
+  resetIp(ip);
   await BlockedIp.deleteOne({ ip });
 }
 

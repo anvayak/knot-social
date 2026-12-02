@@ -1,13 +1,19 @@
 // Real attacks fired at the real API, so Aegis can be demonstrated end to end.
-export const GRAPHQL_URL = process.env.NEXT_PUBLIC_GRAPHQL_URL || 'http://localhost:4000/graphql'
-export const RESET_URL = GRAPHQL_URL.replace(/\/graphql\/?$/, '') + '/dev/security/reset'
+// Same host the page was opened on, port 4000 (so it also works from another device). NEXT_PUBLIC_GRAPHQL_URL overrides it.
+function graphqlUrl() {
+  const env = process.env.NEXT_PUBLIC_GRAPHQL_URL
+  if (env) return env
+  const h = typeof window !== 'undefined' ? window.location.hostname : 'localhost'
+  return `http://${h}:4000/graphql`
+}
+const resetUrl = () => graphqlUrl().replace(/\/graphql\/?$/, '') + '/dev/security/reset'
 
 export type Attack = {
   id: string
   category: string
   name: string
   description: string
-  expected: 'ALLOW' | 'BLOCK'
+  expected: 'ALLOW' | 'FLAG' | 'BLOCK'
   repeat?: number
   body?: unknown
   build?: () => unknown
@@ -19,6 +25,8 @@ const FRAGMENTS =
 
 export const ATTACKS: Attack[] = [
   { id: 'normal', category: 'Control', name: 'Normal feed query', description: 'A legitimate request. It must be allowed.', expected: 'ALLOW', body: { query: '{ feed { id content author { username } } }' } },
+  { id: 'flag_alias', category: 'Suspicious', name: 'Six aliases in one request', description: 'Unusual but harmless. Aegis flags and logs it, but allows it.', expected: 'FLAG', body: { query: '{ a: me { id } b: me { id } c: me { id } d: me { id } e: me { id } f: me { id } }' } },
+  { id: 'flag_html', category: 'Suspicious', name: 'Risky HTML tag in a post', description: 'An iframe tag is suspicious. The post is cleaned, allowed and flagged.', expected: 'FLAG', body: { query: 'mutation { createPost(content: "<iframe src=\\"https://example.com\\"></iframe> check this out") { id } }' } },
   { id: 'deep', category: 'DoS', name: 'Deeply nested query', description: 'author > posts > author > posts ... exhausts the database.', expected: 'BLOCK', body: { query: DEEP } },
   { id: 'fragment', category: 'DoS', name: 'Depth hidden in fragments', description: 'The same nesting split across fragments to dodge a naive depth check.', expected: 'BLOCK', body: { query: FRAGMENTS } },
   {
@@ -37,22 +45,23 @@ export const ATTACKS: Attack[] = [
   { id: 'nosqli', category: 'Injection', name: 'NoSQL operator injection', description: 'A Mongo operator object sent through a variable.', expected: 'BLOCK', body: { query: 'mutation($e: String!) { login(email: $e, password: "x") { token } }', variables: { e: '{"$ne": null}' } } },
 ]
 
-type Raw = { status: number; json: any; latencyMs: number }
+type Raw = { status: number; json: any; latencyMs: number; decision: string | null; score: number | null }
 
 export async function rawGraphql(body: unknown): Promise<Raw> {
   const started = performance.now()
   const token = typeof window !== 'undefined' ? localStorage.getItem('knot_token') : null
   try {
-    const res = await fetch(GRAPHQL_URL, {
+    const res = await fetch(graphqlUrl(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify(body),
     })
     let json: any = null
     try { json = await res.json() } catch { /* not JSON */ }
-    return { status: res.status, json, latencyMs: Math.round(performance.now() - started) }
+    const score = res.headers.get('x-risk-score')
+    return { status: res.status, json, latencyMs: Math.round(performance.now() - started), decision: res.headers.get('x-risk-decision'), score: score === null ? null : Number(score) }
   } catch {
-    return { status: 0, json: null, latencyMs: Math.round(performance.now() - started) }
+    return { status: 0, json: null, latencyMs: Math.round(performance.now() - started), decision: null, score: null }
   }
 }
 
@@ -62,7 +71,7 @@ const isBlocked = (r: Raw) => {
 }
 
 export async function resetGateway(): Promise<boolean> {
-  try { return (await fetch(RESET_URL, { method: 'POST' })).ok } catch { return false }
+  try { return (await fetch(resetUrl(), { method: 'POST' })).ok } catch { return false }
 }
 
 export type AttackResult = {
@@ -72,6 +81,7 @@ export type AttackResult = {
   reasons: string[]
   latencyMs: number
   blocked: boolean
+  decision: 'ALLOW' | 'FLAG' | 'BLOCK'
   counts: Record<string, number>
   total: number
 }
@@ -82,6 +92,7 @@ export async function runAttack(a: Attack, onProgress?: (done: number, total: nu
   let first: Raw | null = null
   let last: Raw | null = null
   let blocked = false
+  let flagged: Raw | null = null
   let latency = 0
   for (let i = 0; i < total; i++) {
     const r = await rawGraphql(a.build ? a.build() : a.body)
@@ -89,11 +100,13 @@ export async function runAttack(a: Attack, onProgress?: (done: number, total: nu
     latency += r.latencyMs
     last = r
     if (isBlocked(r)) { blocked = true; if (!first) first = r }
+    else if (r.decision === 'FLAG' && !flagged) flagged = r
     onProgress?.(i + 1, total)
   }
-  const shown = first ?? last
+  const shown = first ?? flagged ?? last
   const ext = shown?.json?.errors?.[0]?.extensions ?? {}
-  return { status: shown?.status ?? 0, code: ext.code, riskScore: ext.riskScore, reasons: ext.reasons ?? [], latencyMs: Math.round(latency / total), blocked, counts, total }
+  const decision = blocked ? 'BLOCK' : flagged ? 'FLAG' : 'ALLOW'
+  return { status: shown?.status ?? 0, code: ext.code, riskScore: ext.riskScore ?? (flagged ? flagged.score ?? undefined : undefined), reasons: ext.reasons ?? [], latencyMs: Math.round(latency / total), blocked, decision, counts, total }
 }
 
-export const passed = (a: Attack, r: AttackResult) => (a.expected === 'BLOCK' ? r.blocked : !r.blocked)
+export const passed = (a: Attack, r: AttackResult) => a.expected === r.decision

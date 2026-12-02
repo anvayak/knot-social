@@ -1,6 +1,9 @@
 'use client'
 import { mockBlockedIps, mockEvents, mockPosts, mockStats, mockUser } from './mock'
-export class GatewayError extends Error { code:string; status:number; riskScore?:number; reasons:string[]; ipBlocked:boolean; retryAfterSeconds?:number; constructor(message:string,code:string,status:number,extra:Partial<GatewayError>={}){super(message);this.name='GatewayError';this.code=code;this.status=status;this.riskScore=extra.riskScore;this.reasons=extra.reasons||[];this.ipBlocked=extra.ipBlocked||false;this.retryAfterSeconds=extra.retryAfterSeconds} }
+export class GatewayError extends Error { code:string; status:number; riskScore?:number; reasons:string[]; ipBlocked:boolean; retryAfterSeconds?:number; ip?:string; constructor(message:string,code:string,status:number,extra:Partial<GatewayError>={}){super(message);this.name='GatewayError';this.code=code;this.status=status;this.riskScore=extra.riskScore;this.reasons=extra.reasons||[];this.ipBlocked=extra.ipBlocked||false;this.retryAfterSeconds=extra.retryAfterSeconds;this.ip=extra.ip} }
+function emitNotice(detail:Record<string,unknown>){if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('aegis-notice',{detail}))}
+// Same host the page was opened on, port 4000. NEXT_PUBLIC_GRAPHQL_URL still overrides it (e.g. for a deployed API).
+function apiUrl(){const env=process.env.NEXT_PUBLIC_GRAPHQL_URL;if(env)return env;const h=typeof window!=='undefined'?window.location.hostname:'localhost';return `http://${h}:4000/graphql`}
 export async function gql<T>(query:string,variables?:Record<string,unknown>):Promise<T>{
  if(process.env.NEXT_PUBLIC_USE_MOCK!=='false'){
   const token=typeof window!=='undefined'?localStorage.getItem('knot_token'):null
@@ -8,9 +11,10 @@ export async function gql<T>(query:string,variables?:Record<string,unknown>):Pro
   return mockResolver<T>(query,{...variables,__mockRole:mockRole})
  }
  const token=typeof window!=='undefined'?localStorage.getItem('knot_token'):null
- const response=await fetch(process.env.NEXT_PUBLIC_GRAPHQL_URL||'http://localhost:4000/graphql',{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})},body:JSON.stringify({query,variables})})
- const body=await response.json()
- if(body.errors?.[0]){const e=body.errors[0];throw new GatewayError(e.message,e.extensions?.code||'UNKNOWN',response.status,{riskScore:e.extensions?.riskScore,reasons:e.extensions?.reasons||[],ipBlocked:e.extensions?.ipBlocked,retryAfterSeconds:e.extensions?.retryAfterSeconds})}
+ const response=await fetch(apiUrl(),{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})},body:JSON.stringify({query,variables})})
+  const body=await response.json()
+ if(response.headers.get('x-risk-decision')==='FLAG')emitNotice({kind:'flag',score:Number(response.headers.get('x-risk-score')||0),reasons:[]})
+  if(body.errors?.[0]){const e=body.errors[0];const x=e.extensions||{};if(x.code==='IP_BLOCKED')emitNotice({kind:'ip',ip:x.ip,retry:x.retryAfterSeconds,reasons:[]});else if(x.code==='SECURITY_BLOCKED')emitNotice({kind:response.status===429?'rate':'block',ip:x.ip,score:x.riskScore,retry:x.retryAfterSeconds,reasons:x.reasons||[],type:x.attackType,ipBlocked:x.ipBlocked});throw new GatewayError(e.message,e.extensions?.code||'UNKNOWN',response.status,{riskScore:e.extensions?.riskScore,reasons:e.extensions?.reasons||[],ipBlocked:e.extensions?.ipBlocked,retryAfterSeconds:e.extensions?.retryAfterSeconds,ip:e.extensions?.ip})}
  return body.data as T
 }
 async function mockResolver<T>(query:string,v?:Record<string,unknown>):Promise<T>{await new Promise(r=>setTimeout(r,180));const s=query.replace(/\s+/g,' ').toLowerCase();let result:any={}

@@ -12,7 +12,7 @@ export const config = {
 
   rate: {
     global: { limit: 100, windowMs: 60_000 }, // requests per IP per minute
-    auth: { limit: 10, windowMs: 60_000 },    // login/signup attempts per IP per minute
+        auth: { limit: Number(process.env.AUTH_RATE_LIMIT) || 10, windowMs: 60_000 }, // login/signup attempts per IP per minute
   },
 
   // 5 blocked requests within 10 minutes => the IP itself gets blocked

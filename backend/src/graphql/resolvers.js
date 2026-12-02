@@ -5,7 +5,8 @@ import Post from '../models/Post.js';
 import Reply from '../models/Reply.js';
 import { signToken } from '../utils/auth.js';
 import { sanitizeText } from '../utils/sanitize.js';
-import { getStats, getEvents, getBlockedIps } from '../security/stats.js';
+import { getStats, getEvents, getBlockedIps, getIpActivity } from '../security/stats.js';
+import { logEvent } from '../security/logger.js';
 import { unblockIp, normalizeIp } from '../security/blocklist.js';
 
 const fail = (message, code) => new GraphQLError(message, { extensions: { code } });
@@ -52,6 +53,10 @@ export default {
     blockedIps: (_, __, ctx) => {
       requireAdmin(ctx);
       return getBlockedIps();
+    },
+    ipActivity: (_, { ip }, ctx) => {
+      requireAdmin(ctx);
+      return getIpActivity(normalizeIp(String(ip).trim()));
     },
   },
 
@@ -117,7 +122,10 @@ export default {
 
     unblockIp: async (_, { ip }, ctx) => {
       requireAdmin(ctx);
-      await unblockIp(normalizeIp(String(ip).trim()));
+      const clean = normalizeIp(String(ip).trim());
+      await unblockIp(clean);
+      // recorded so the IP's timeline shows who restored access
+      logEvent({ ip: clean, query: 'Unblocked by admin', score: 0, decision: 'ALLOW', attackType: 'unblocked' });
       return true;
     },
   },

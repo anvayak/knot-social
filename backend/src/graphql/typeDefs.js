@@ -68,6 +68,40 @@ export default `#graphql
     timeline: [TimelinePoint!]!
   }
 
+  type IpStep {
+    step: Int!
+    title: String!
+    detail: String!
+    at: String!
+  }
+
+  type IpEventRow {
+    id: ID!
+    attackType: String!
+    riskScore: Int!
+    decision: String!
+    snippet: String
+    createdAt: String!
+  }
+
+  type IpActivity {
+    ip: String!
+    status: String!
+    totalRequests: Int!
+    violations: Int!
+    flagged: Int!
+    maxRisk: Int!
+    strikes: Int!
+    blockedUntil: String
+    reason: String
+    firstSeen: String
+    lastSeen: String
+    device: String
+    byAttackType: [AttackTypeCount!]!
+    timeline: [IpStep!]!
+    events: [IpEventRow!]!
+  }
+
   type Query {
     me: User
     feed(limit: Int = 20): [Post!]!
@@ -76,6 +110,7 @@ export default `#graphql
     securityStats: SecurityStats!
     securityEvents(limit: Int = 50, decision: String): [SecurityEvent!]!
     blockedIps: [BlockedIp!]!
+    ipActivity(ip: String!): IpActivity!
   }
 
   type Mutation {
